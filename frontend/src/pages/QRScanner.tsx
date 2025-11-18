@@ -16,35 +16,65 @@ import {
   IonFab,
   IonFabButton
 } from '@ionic/react'
-import { qrCodeOutline, cameraOutline, flashOutline, flashOffOutline } from 'ionicons/icons'
+import { qrCodeOutline, cameraOutline, flashOutline, flashOffOutline, logOutOutline } from 'ionicons/icons'
 import { BrowserQRCodeReader } from '@zxing/library'
-import { useQRScanner } from '../hooks/useAuth'
+import { useQRScanner, useAuth } from '../hooks/useAuth'
+import { useNavigate } from 'react-router-dom'
 import toast from 'react-hot-toast'
 
 const QRScanner: React.FC = () => {
+  const navigate = useNavigate()
   const [isScanning, setIsScanning] = useState(false)
   const [hasPermission, setHasPermission] = useState<boolean | null>(null)
   const [flashOn, setFlashOn] = useState(false)
   const [showAlert, setShowAlert] = useState(false)
   const [scannedCode, setScannedCode] = useState<string | null>(null)
+  const [isProcessing, setIsProcessing] = useState(false)
   
   const videoRef = useRef<HTMLVideoElement>(null)
   const codeReader = useRef<BrowserQRCodeReader | null>(null)
   const streamRef = useRef<MediaStream | null>(null)
+  const scanningControllerRef = useRef<any>(null)
+  const isProcessingRef = useRef<boolean>(false)
+  const lastScannedCodeRef = useRef<string | null>(null)
+  const showAlertRef = useRef<boolean>(false)
+  const currentScannedCodeRef = useRef<string | null>(null)
+  const isScanningRef = useRef<boolean>(false)
   
-  const { mutate: scanQR, isPending: isScanningQR } = useQRScanner()
+  const { mutate: scanQR, isPending: isScanningQR, reset } = useQRScanner()
+  const { logout, isAuthenticated, isLoading: authLoading } = useAuth()
+
+  // Verificar autenticación y redirigir si no está autenticado
+  useEffect(() => {
+    if (!authLoading && !isAuthenticated) {
+      toast.error('Debes iniciar sesión para escanear códigos QR')
+      navigate('/login')
+    }
+  }, [isAuthenticated, authLoading, navigate])
 
   useEffect(() => {
-    // Inicializar el lector de códigos QR
-    codeReader.current = new BrowserQRCodeReader()
+    // Solo inicializar si está autenticado
+    if (isAuthenticated) {
+      codeReader.current = new BrowserQRCodeReader()
+    }
     
     return () => {
       stopScanning()
     }
-  }, [])
+  }, [isAuthenticated])
 
   const requestCameraPermission = async () => {
     try {
+      // Detener cualquier stream existente antes de crear uno nuevo
+      if (streamRef.current) {
+        streamRef.current.getTracks().forEach(track => track.stop())
+        streamRef.current = null
+      }
+      
+      if (videoRef.current) {
+        videoRef.current.srcObject = null
+      }
+      
       const stream = await navigator.mediaDevices.getUserMedia({
         video: {
           facingMode: 'environment', // Cámara trasera
@@ -58,77 +88,290 @@ const QRScanner: React.FC = () => {
       
       if (videoRef.current) {
         videoRef.current.srcObject = stream
+        // Esperar a que el video esté listo antes de intentar reproducirlo
+        await new Promise((resolve) => {
+          if (videoRef.current) {
+            videoRef.current.onloadedmetadata = () => {
+              videoRef.current?.play().catch(err => {
+                console.warn('Error reproduciendo video:', err)
+              })
+              resolve(null)
+            }
+          } else {
+            resolve(null)
+          }
+        })
       }
       
       return stream
-    } catch (error) {
+    } catch (error: any) {
       console.error('Error accediendo a la cámara:', error)
       setHasPermission(false)
-      toast.error('No se pudo acceder a la cámara')
+      
+      // Mensajes de error más amigables según el tipo de error
+      let errorMessage = 'No se pudo acceder a la cámara'
+      
+      if (error.name === 'NotAllowedError' || error.name === 'PermissionDeniedError') {
+        errorMessage = 'Se necesita permiso para usar la cámara. Por favor permite el acceso a la cámara en la configuración de tu navegador.'
+      } else if (error.name === 'NotFoundError' || error.name === 'DevicesNotFoundError') {
+        errorMessage = 'No se encontró ninguna cámara en tu dispositivo. Por favor verifica que tu dispositivo tenga una cámara disponible.'
+      } else if (error.name === 'NotReadableError' || error.name === 'TrackStartError') {
+        errorMessage = 'La cámara está siendo usada por otra aplicación. Por favor cierra otras aplicaciones que usen la cámara e intenta nuevamente.'
+      } else if (error.name === 'OverconstrainedError' || error.name === 'ConstraintNotSatisfiedError') {
+        errorMessage = 'Tu cámara no cumple con los requisitos necesarios. Por favor intenta con otro dispositivo.'
+      } else if (error.message) {
+        errorMessage = `No se pudo acceder a la cámara: ${error.message}`
+      }
+      
+      toast.error(errorMessage)
       return null
     }
   }
 
   const startScanning = async () => {
     if (!codeReader.current) return
+    
+    // Si ya está procesando, no iniciar un nuevo escaneo
+    if (isProcessingRef.current || isScanningQR) {
+      return
+    }
 
     try {
+      // Asegurarse de que cualquier escaneo anterior esté detenido
+      stopScanning()
+      
+      // Pequeño delay para asegurar que todo esté limpio
+      await new Promise(resolve => setTimeout(resolve, 200))
+      
+      // Limpiar estados antes de iniciar (después de detener)
+      lastScannedCodeRef.current = null
+      currentScannedCodeRef.current = null
+      isProcessingRef.current = false
+      setIsProcessing(false)
+      setScannedCode(null)
+      showAlertRef.current = false
+      setShowAlert(false)
+      
       const stream = await requestCameraPermission()
       if (!stream) return
 
       setIsScanning(true)
+      isScanningRef.current = true
       
       // Configurar el lector
       const result = await codeReader.current.decodeFromVideoDevice(
         undefined,
         videoRef.current!,
         (result, error) => {
+          // Si el escáner está detenido o el modal está abierto, no procesar
+          if (!isScanningRef.current || showAlertRef.current || isProcessingRef.current || isScanningQR) {
+            return
+          }
+          
           if (result) {
-            const code = result.getText()
-            console.log('Código QR detectado:', code)
+            let code = result.getText()?.trim() || ''
             
-            // Validar formato del código
-            if (code.startsWith('BH_')) {
-              setScannedCode(code)
-              setShowAlert(true)
+            // Normalizar el código: reemplazar espacios y guiones con guiones bajos después de BH
+            if (code) {
+              // Si comienza con "BH " o "BH-", normalizarlo a "BH_"
+              code = code.replace(/^BH[\s-]+/i, 'BH_')
+              // Eliminar espacios adicionales en el código
+              code = code.replace(/\s+/g, '')
+            }
+            
+            // Validar formato del código (debe comenzar con BH_)
+            if (code && (code.startsWith('BH_') || code.toUpperCase().startsWith('BH_'))) {
+              // Normalizar a mayúsculas después de BH_
+              const normalizedCode = 'BH_' + code.substring(3).toUpperCase().replace(/[^A-Z0-9]/g, '')
+              
+              // Evitar detectar el mismo código múltiples veces
+              if (normalizedCode === lastScannedCodeRef.current || normalizedCode === currentScannedCodeRef.current) {
+                return
+              }
+              
+              // Verificar nuevamente que no estemos procesando (doble verificación)
+              if (isProcessingRef.current || isScanningQR || showAlertRef.current) {
+                return
+              }
+              
+              console.log('Código QR detectado:', normalizedCode)
+              
+              // Marcar el código como detectado para evitar múltiples detecciones
+              lastScannedCodeRef.current = normalizedCode
+              currentScannedCodeRef.current = normalizedCode
+              
+              // Detener escaneo inmediatamente antes de mostrar el modal
               stopScanning()
-            } else {
-              toast.error('Código QR inválido')
+              
+              // Mostrar el modal de confirmación
+              showAlertRef.current = true
+              setScannedCode(normalizedCode)
+              setShowAlert(true)
+            } else if (code) {
+              console.warn('Código QR con formato inválido:', code)
+              // Solo mostrar error si no hay otro modal abierto
+              if (!showAlertRef.current) {
+                toast.error('Este código QR no es válido. Los códigos de BarberHome deben comenzar con "BH_". Por favor escanea un código válido.')
+              }
             }
           }
           
-          if (error && error.name !== 'NotFoundException') {
-            console.error('Error escaneando QR:', error)
+          // NotFoundException es normal cuando no hay QR visible, no es un error
+          if (error && error.name !== 'NotFoundException' && error.name !== 'NotFoundException2') {
+            console.warn('Advertencia al escanear QR:', error.name, error.message)
           }
         }
       )
       
-    } catch (error) {
+      scanningControllerRef.current = result
+      
+    } catch (error: any) {
       console.error('Error iniciando escaneo:', error)
-      toast.error('Error iniciando el escáner')
+      
+      let errorMessage = 'No se pudo iniciar el escáner'
+      
+      if (error.message?.includes('cámara') || error.message?.includes('camera')) {
+        errorMessage = 'No se pudo acceder a la cámara. Por favor verifica los permisos e intenta nuevamente.'
+      } else if (error.message) {
+        errorMessage = `Error al iniciar el escáner: ${error.message}`
+      }
+      
+      toast.error(errorMessage)
       setIsScanning(false)
     }
   }
 
   const stopScanning = () => {
     setIsScanning(false)
+    isScanningRef.current = false
+    
+    // Detener el decoder si está activo
+    if (scanningControllerRef.current) {
+      try {
+        // Intentar diferentes métodos para detener el decoder
+        if (typeof scanningControllerRef.current.stop === 'function') {
+          scanningControllerRef.current.stop()
+        } else if (typeof scanningControllerRef.current.stopAsyncDecode === 'function') {
+          scanningControllerRef.current.stopAsyncDecode()
+        } else if (typeof scanningControllerRef.current.reset === 'function') {
+          scanningControllerRef.current.reset()
+        }
+        scanningControllerRef.current = null
+      } catch (error) {
+        console.error('Error deteniendo decoder:', error)
+      }
+    }
     
     if (streamRef.current) {
-      streamRef.current.getTracks().forEach(track => track.stop())
+      streamRef.current.getTracks().forEach(track => {
+        track.stop()
+      })
       streamRef.current = null
     }
     
     if (videoRef.current) {
       videoRef.current.srcObject = null
     }
+    
+    // Asegurarse de que el estado de alerta esté sincronizado
+    // No cambiar showAlertRef aquí, solo limpiar si no hay modal abierto
   }
 
   const handleScanConfirm = () => {
-    if (scannedCode) {
-      scanQR(scannedCode)
-      setScannedCode(null)
-      setShowAlert(false)
+    const codeToScan = scannedCode
+    if (!codeToScan || isScanningQR || isProcessingRef.current) {
+      return
     }
+    
+    // Verificar autenticación antes de escanear
+    if (!isAuthenticated) {
+      toast.error('Debes iniciar sesión para escanear códigos QR')
+      navigate('/login')
+      return
+    }
+    
+    // Cerrar el modal inmediatamente
+    showAlertRef.current = false
+    setShowAlert(false)
+    
+    // Marcar como procesando inmediatamente para evitar múltiples escaneos
+    isProcessingRef.current = true
+    setIsProcessing(true)
+    
+    // Asegurarse de que el escáner esté detenido
+    stopScanning()
+    
+    scanQR(codeToScan, {
+      onSuccess: (transaction) => {
+        console.log('Escaneo exitoso en componente, transacción recibida:', transaction)
+        
+        // Limpiar todo el estado después del éxito
+        setIsProcessing(false)
+        isProcessingRef.current = false
+        
+        // Mantener el código escaneado en lastScannedCodeRef para evitar re-escaneo inmediato
+        // Solo limpiarlo después de un tiempo o cuando el usuario inicie un nuevo escaneo
+        // lastScannedCodeRef.current se limpiará cuando se inicie un nuevo escaneo
+        
+        // Limpiar el código escaneado del estado
+        setScannedCode(null)
+        currentScannedCodeRef.current = null
+        
+        // Mantener lastScannedCodeRef para evitar re-escaneo inmediato del mismo código
+        // Se limpiará cuando el usuario inicie un nuevo escaneo
+        
+        // Esperar un momento para que se actualice la billetera
+        setTimeout(() => {
+          // Forzar actualización del dashboard si está abierto
+          console.log('Enviando evento wallet-updated')
+          window.dispatchEvent(new CustomEvent('wallet-updated', { detail: { transaction } }))
+        }, 300)
+        
+        reset() // Resetear el estado de la mutación
+        
+        // NO reiniciar el escáner automáticamente - el usuario debe hacer clic en "Iniciar Escaneo"
+      },
+      onError: (error: any) => {
+        console.error('Error en escaneo:', error)
+        console.error('Detalles completos del error:', {
+          message: error?.message,
+          response: error?.response?.data,
+          status: error?.response?.status
+        })
+        
+        // Si es un error de autenticación, redirigir al login
+        if (error?.response?.status === 401 || 
+            (error?.response?.status === 403 && 
+             (error?.response?.data?.detail === 'Not authenticated' || 
+              error?.response?.data?.detail?.includes('Not authenticated'))) ||
+            error?.message?.includes('No estás autenticado')) {
+          toast.error('Tu sesión ha expirado. Por favor inicia sesión nuevamente.')
+          setTimeout(() => {
+            navigate('/login')
+          }, 1500)
+          return
+        }
+        
+        // El mensaje de error ya se muestra en el hook useQRScanner
+        // Aquí solo limpiamos el estado para permitir reintentar
+        
+        // Limpiar estado después del error
+        setIsProcessing(false)
+        isProcessingRef.current = false
+        setScannedCode(null)
+        currentScannedCodeRef.current = null
+        
+        // Limpiar lastScannedCodeRef para permitir reintentar con el mismo código
+        // después de un breve delay
+        setTimeout(() => {
+          lastScannedCodeRef.current = null
+        }, 2000) // Esperar 2 segundos antes de permitir re-escaneo del mismo código
+        
+        reset() // Resetear el estado de la mutación
+        
+        // NO reiniciar el escáner automáticamente - el usuario debe hacer clic en "Iniciar Escaneo"
+      }
+    })
   }
 
   const toggleFlash = () => {
@@ -146,11 +389,37 @@ const QRScanner: React.FC = () => {
     }
   }
 
+  // Mostrar spinner mientras se verifica la autenticación
+  if (authLoading) {
+    return (
+      <IonPage>
+        <IonHeader>
+          <IonToolbar>
+            <IonTitle>Escanear QR</IonTitle>
+          </IonToolbar>
+        </IonHeader>
+        <IonContent className="ion-padding">
+          <div className="flex justify-center items-center h-full">
+            <IonSpinner />
+          </div>
+        </IonContent>
+      </IonPage>
+    )
+  }
+
+  // Si no está autenticado, no mostrar nada (ya se redirigió)
+  if (!isAuthenticated) {
+    return null
+  }
+
   return (
     <IonPage>
       <IonHeader>
         <IonToolbar>
           <IonTitle>Escanear QR</IonTitle>
+          <IonButton slot="end" fill="clear" color="medium" onClick={logout}>
+            <IonIcon icon={logOutOutline} slot="icon-only" />
+          </IonButton>
         </IonToolbar>
       </IonHeader>
       
@@ -242,18 +511,44 @@ const QRScanner: React.FC = () => {
 
         {/* Alert de confirmación */}
         <IonAlert
-          isOpen={showAlert}
-          onDidDismiss={() => setShowAlert(false)}
+          isOpen={showAlert && !isProcessing}
+          onDidDismiss={() => {
+            // Solo permitir cerrar si no está procesando
+            if (!isProcessingRef.current && !isScanningQR) {
+              showAlertRef.current = false
+              setShowAlert(false)
+              setScannedCode(null)
+              currentScannedCodeRef.current = null
+              // Limpiar lastScannedCodeRef después de un delay más largo para evitar re-detección
+              setTimeout(() => {
+                lastScannedCodeRef.current = null
+              }, 3000) // Aumentar a 3 segundos para evitar bucles
+            }
+          }}
           header="Código QR Detectado"
           message={`¿Deseas escanear el código: ${scannedCode}?`}
           buttons={[
             {
               text: 'Cancelar',
-              role: 'cancel'
+              role: 'cancel',
+              handler: () => {
+                // Limpiar estado al cancelar
+                showAlertRef.current = false
+                setShowAlert(false)
+                setScannedCode(null)
+                currentScannedCodeRef.current = null
+                setIsProcessing(false)
+                isProcessingRef.current = false
+                // Limpiar después de un delay más largo para evitar re-detección inmediata
+                setTimeout(() => {
+                  lastScannedCodeRef.current = null
+                }, 3000) // Aumentar a 3 segundos para evitar bucles
+              }
             },
             {
-              text: 'Escanear',
-              handler: handleScanConfirm
+              text: isScanningQR || isProcessing ? 'Procesando...' : 'Escanear',
+              handler: handleScanConfirm,
+              disabled: isScanningQR || isProcessing
             }
           ]}
         />

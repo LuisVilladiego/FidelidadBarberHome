@@ -57,23 +57,36 @@ ReactDOM.createRoot(document.getElementById('root')!).render(
         toastOptions={{
           duration: 4000,
           style: {
-            background: 'var(--ion-color-light)',
-            color: 'var(--ion-color-dark)',
-            borderRadius: 'var(--ion-border-radius)',
-            boxShadow: 'var(--ion-shadow-lg)',
+            background: '#ffffff',
+            color: '#1c1c1e',
+            borderRadius: '12px',
+            boxShadow: '0 10px 20px rgba(0, 0, 0, 0.19), 0 6px 6px rgba(0, 0, 0, 0.23)',
             fontSize: '14px',
-            fontWeight: '500'
+            fontWeight: '500',
+            padding: '16px 20px',
+            border: '1px solid rgba(0, 0, 0, 0.1)',
+            maxWidth: '400px'
           },
           success: {
+            style: {
+              background: '#ffffff',
+              color: '#1c1c1e',
+              borderLeft: '4px solid #34c759'
+            },
             iconTheme: {
-              primary: 'var(--ion-color-success)',
-              secondary: 'var(--ion-color-success-contrast)'
+              primary: '#34c759',
+              secondary: '#ffffff'
             }
           },
           error: {
+            style: {
+              background: '#ffffff',
+              color: '#1c1c1e',
+              borderLeft: '4px solid #ff3b30'
+            },
             iconTheme: {
-              primary: 'var(--ion-color-danger)',
-              secondary: 'var(--ion-color-danger-contrast)'
+              primary: '#ff3b30',
+              secondary: '#ffffff'
             }
           }
         }}

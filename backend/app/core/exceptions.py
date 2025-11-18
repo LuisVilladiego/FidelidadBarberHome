@@ -118,4 +118,15 @@ class SMSError(BarberHomeException):
         )
 
 
+class EmailError(BarberHomeException):
+    """Error relacionado con email"""
+    
+    def __init__(self, message: str = "Error enviando email"):
+        super().__init__(
+            message=message,
+            error_code="EMAIL_ERROR",
+            status_code=status.HTTP_500_INTERNAL_SERVER_ERROR
+        )
+
+
 

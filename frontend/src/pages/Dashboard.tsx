@@ -1,4 +1,4 @@
-import React from 'react'
+import React, { useEffect } from 'react'
 import {
   IonContent,
   IonHeader,
@@ -23,15 +23,71 @@ import {
   listOutline,
   personOutline,
   helpCircleOutline,
-  settingsOutline
+  settingsOutline,
+  logOutOutline
 } from 'ionicons/icons'
-import { useAuth } from '../hooks/useAuth'
-import { useWallet, useTransactionStats } from '../hooks/useAuth'
+import { useNavigate } from 'react-router-dom'
+import { useAuth, useWallet, useTransactionStats } from '../hooks/useAuth'
+import toast from 'react-hot-toast'
 
 const Dashboard: React.FC = () => {
-  const { user } = useAuth()
-  const { data: wallet, isLoading: walletLoading } = useWallet()
-  const { data: stats, isLoading: statsLoading } = useTransactionStats()
+  const navigate = useNavigate()
+  const { user, isAuthenticated, isLoading: authLoading, logout } = useAuth()
+  const { data: wallet, isLoading: walletLoading, refetch: refetchWallet } = useWallet()
+  const { data: stats, isLoading: statsLoading, refetch: refetchStats } = useTransactionStats()
+
+  // Escuchar eventos de actualización de billetera
+  useEffect(() => {
+    const handleWalletUpdate = (event: any) => {
+      console.log('Evento wallet-updated recibido en Dashboard, actualizando billetera...', event.detail)
+      // Refetch inmediato
+      refetchWallet().then(() => {
+        console.log('Wallet actualizada en Dashboard')
+      }).catch(err => {
+        console.error('Error actualizando wallet:', err)
+      })
+      refetchStats().then(() => {
+        console.log('Stats actualizadas en Dashboard')
+      }).catch(err => {
+        console.error('Error actualizando stats:', err)
+      })
+    }
+    
+    window.addEventListener('wallet-updated', handleWalletUpdate as EventListener)
+    return () => {
+      window.removeEventListener('wallet-updated', handleWalletUpdate as EventListener)
+    }
+  }, [refetchWallet, refetchStats])
+
+  if (authLoading || walletLoading) {
+    return (
+      <IonPage>
+        <IonHeader>
+          <IonToolbar>
+            <IonTitle>BarberHome</IonTitle>
+          </IonToolbar>
+        </IonHeader>
+        <IonContent className="ion-padding">
+          <div className="flex justify-center items-center h-full">
+            <IonSpinner />
+          </div>
+        </IonContent>
+      </IonPage>
+    )
+  }
+
+  if (!isAuthenticated) {
+    navigate('/login')
+    return null
+  }
+
+  const handleNav = (route: string) => {
+    navigate(route)
+  }
+
+  const handleLogout = () => {
+    logout()
+  }
 
   const quickActions = [
     {
@@ -86,6 +142,15 @@ const Dashboard: React.FC = () => {
       <IonHeader>
         <IonToolbar>
           <IonTitle>BarberHome</IonTitle>
+          <IonButton
+            slot="end"
+            fill="clear"
+            color="medium"
+            onClick={handleLogout}
+            className="ion-margin-end"
+          >
+            <IonIcon icon={logOutOutline} slot="icon-only" />
+          </IonButton>
         </IonToolbar>
       </IonHeader>
       
@@ -108,20 +173,16 @@ const Dashboard: React.FC = () => {
             <IonCardTitle>Mis Puntos</IonCardTitle>
           </IonCardHeader>
           <IonCardContent>
-            {walletLoading ? (
-              <IonSpinner name="crescent" />
-            ) : (
-              <div className="text-center">
-                <h1 className="text-4xl font-bold text-blue-600">
-                  {wallet?.balance || 0}
-                </h1>
-                <p className="text-gray-600">puntos disponibles</p>
-                <div className="flex justify-between mt-4 text-sm">
-                  <span>Ganados: {wallet?.total_earned || 0}</span>
-                  <span>Redimidos: {wallet?.total_redeemed || 0}</span>
-                </div>
+            <div className="text-center">
+              <h1 className="text-4xl font-bold text-blue-600">
+                {wallet?.balance || 0}
+              </h1>
+              <p className="text-gray-600">puntos disponibles</p>
+              <div className="flex justify-between mt-4 text-sm">
+                <span>Ganados: {wallet?.total_earned || 0}</span>
+                <span>Redimidos: {wallet?.total_redeemed || 0}</span>
               </div>
-            )}
+            </div>
           </IonCardContent>
         </IonCard>
 
@@ -170,7 +231,7 @@ const Dashboard: React.FC = () => {
                       expand="block"
                       fill="outline"
                       color={action.color as any}
-                      routerLink={action.route}
+                      onClick={() => handleNav(action.route)}
                       className="ios-rounded h-20"
                     >
                       <div className="flex flex-col items-center">

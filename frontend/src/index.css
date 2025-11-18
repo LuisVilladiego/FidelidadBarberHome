@@ -128,8 +128,8 @@ body {
 }
 
 .ios-blur {
-  backdrop-filter: blur(20px);
   -webkit-backdrop-filter: blur(20px);
+  backdrop-filter: blur(20px);
 }
 
 .ios-rounded {
@@ -192,7 +192,7 @@ body {
 }
 
 .card:hover {
-  @apply ios-shadow-lg transform scale-102;
+  @apply ios-shadow-lg transform scale-105;
 }
 
 .input-field {
@@ -228,6 +228,71 @@ body {
 
 ::-webkit-scrollbar-thumb:hover {
   background: var(--ion-color-dark);
+}
+
+/* Estilos personalizados para react-hot-toast */
+div[data-sonner-toaster] {
+  z-index: 9999;
+}
+
+/* Asegurar que los toasts tengan fondo blanco y texto oscuro */
+div[role="status"][data-sonner-toast] {
+  background: #ffffff !important;
+  color: #1c1c1e !important;
+  box-shadow: 0 10px 20px rgba(0, 0, 0, 0.19), 0 6px 6px rgba(0, 0, 0, 0.23) !important;
+  border: 1px solid rgba(0, 0, 0, 0.1) !important;
+}
+
+div[role="status"][data-sonner-toast] * {
+  color: #1c1c1e !important;
+}
+
+/* Estilos para toasts de éxito */
+div[role="status"][data-sonner-toast][data-type="success"] {
+  border-left: 4px solid #34c759 !important;
+}
+
+/* Estilos para toasts de error */
+div[role="status"][data-sonner-toast][data-type="error"] {
+  border-left: 4px solid #ff3b30 !important;
+}
+
+/* Override para react-hot-toast específicamente */
+.react-hot-toast {
+  background: #ffffff !important;
+  color: #1c1c1e !important;
+  box-shadow: 0 10px 20px rgba(0, 0, 0, 0.19), 0 6px 6px rgba(0, 0, 0, 0.23) !important;
+  border: 1px solid rgba(0, 0, 0, 0.1) !important;
+}
+
+.react-hot-toast > div {
+  background: #ffffff !important;
+  color: #1c1c1e !important;
+  box-shadow: 0 10px 20px rgba(0, 0, 0, 0.19), 0 6px 6px rgba(0, 0, 0, 0.23) !important;
+  border: 1px solid rgba(0, 0, 0, 0.1) !important;
+}
+
+.react-hot-toast > div > div {
+  color: #1c1c1e !important;
+}
+
+.react-hot-toast [class*="message"],
+.react-hot-toast [class*="text"],
+.react-hot-toast p,
+.react-hot-toast span {
+  color: #1c1c1e !important;
+}
+
+/* Estilos para toasts de éxito específicamente */
+.react-hot-toast[data-type="success"],
+.react-hot-toast.success {
+  border-left: 4px solid #34c759 !important;
+}
+
+/* Estilos para toasts de error específicamente */
+.react-hot-toast[data-type="error"],
+.react-hot-toast.error {
+  border-left: 4px solid #ff3b30 !important;
 }
 
 

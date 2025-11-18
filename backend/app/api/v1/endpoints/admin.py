@@ -31,8 +31,11 @@ async def get_stats(
     # Contar pedidos
     total_orders = db.query(Order).count()
     
-    # Contar códigos QR
-    total_qr_codes = db.query(QRCode).count()
+    # Contar códigos QR generados por este admin
+    from app.models import QRCodeStatus
+    total_qr_codes = db.query(QRCode).filter(
+        QRCode.issued_by == admin_user.id
+    ).count()
     
     # Sumar puntos ganados y redimidos
     from app.models import Transaction, TransactionType
@@ -50,13 +53,14 @@ async def get_stats(
         PQR.status.in_([PQRStatus.OPEN, PQRStatus.IN_PROGRESS])
     ).count()
     
+    # Convertir Decimal a float para serialización JSON
     return StatsResponse(
         total_users=total_users,
         total_products=total_products,
         total_orders=total_orders,
         total_qr_codes=total_qr_codes,
-        total_points_earned=total_points_earned,
-        total_points_redeemed=total_points_redeemed,
+        total_points_earned=float(total_points_earned),
+        total_points_redeemed=float(total_points_redeemed),
         active_pqrs=active_pqrs
     )
 

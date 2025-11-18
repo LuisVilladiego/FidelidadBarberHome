@@ -1,0 +1,84 @@
+.password-strength-indicator {
+  margin: 12px 0;
+  padding: 8px;
+  border-radius: 4px;
+  background-color: var(--ion-color-light);
+}
+
+.strength-bar-container {
+  width: 100%;
+  height: 6px;
+  background-color: var(--ion-color-light);
+  border-radius: 3px;
+  overflow: hidden;
+  margin-bottom: 8px;
+}
+
+.strength-bar {
+  height: 100%;
+  transition: width 0.3s ease, background-color 0.3s ease;
+  border-radius: 3px;
+}
+
+.strength-bar.success {
+  background-color: var(--ion-color-success);
+}
+
+.strength-bar.warning {
+  background-color: var(--ion-color-warning);
+}
+
+.strength-bar.danger {
+  background-color: var(--ion-color-danger);
+}
+
+.valid-icon {
+  margin-left: 8px;
+  vertical-align: middle;
+}
+
+.password-requirements {
+  margin: 12px 0;
+  padding: 12px;
+  background-color: var(--ion-color-light);
+  border-radius: 4px;
+}
+
+.requirement-item {
+  display: flex;
+  align-items: center;
+  margin: 6px 0;
+  gap: 8px;
+}
+
+.requirement-item ion-icon {
+  font-size: 16px;
+}
+
+.password-errors {
+  margin-top: 12px;
+  padding-top: 12px;
+  border-top: 1px solid var(--ion-color-medium);
+}
+
+.error-item {
+  display: flex;
+  align-items: flex-start;
+  margin: 6px 0;
+  gap: 8px;
+  color: var(--ion-color-danger);
+}
+
+.error-item ion-icon {
+  margin-top: 2px;
+  flex-shrink: 0;
+}
+
+.error-item small {
+  line-height: 1.4;
+}
+
+
+
+
+

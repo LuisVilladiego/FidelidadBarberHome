@@ -68,7 +68,9 @@ class User(Base):
     last_name = Column(String(100), nullable=False)
     role = Column(SQLEnum(UserRole), default=UserRole.CLIENT, nullable=False)
     is_active = Column(Boolean, default=True, nullable=False)
-    is_verified = Column(Boolean, default=False, nullable=False)
+    is_verified = Column(Boolean, default=False, nullable=False)  # Verificación por teléfono
+    email_verified = Column(Boolean, default=False, nullable=False)  # Verificación por email
+    profile_picture = Column(Text, nullable=True)  # Foto de perfil en base64 (data URL)
     created_at = Column(DateTime(timezone=True), server_default=func.now())
     updated_at = Column(DateTime(timezone=True), onupdate=func.now())
     last_login = Column(DateTime(timezone=True))
@@ -76,9 +78,9 @@ class User(Base):
     # Relaciones
     wallet = relationship("Wallet", back_populates="user", uselist=False)
     transactions = relationship("Transaction", back_populates="user")
-    qr_codes_used = relationship("QRCode", back_populates="used_by_user")
+    qr_codes_used = relationship("QRCode", back_populates="used_by_user_rel", primaryjoin="User.id == QRCode.used_by_user")
     orders = relationship("Order", back_populates="user")
-    pqrs = relationship("PQR", back_populates="user")
+    pqrs = relationship("PQR", back_populates="user", primaryjoin="User.id == PQR.user_id")
 
 
 class Wallet(Base):
@@ -126,14 +128,16 @@ class QRCode(Base):
     description = Column(String(255), nullable=True)
     status = Column(SQLEnum(QRCodeStatus), default=QRCodeStatus.ACTIVE, nullable=False)
     issued_by = Column(UUID(as_uuid=True), ForeignKey("users.id"), nullable=False)
-    used_by_user = Column(UUID(as_uuid=True), ForeignKey("users.id"), nullable=True)
-    used_at = Column(DateTime(timezone=True), nullable=True)
+    used_by_user = Column(UUID(as_uuid=True), ForeignKey("users.id"), nullable=True)  # Mantener para compatibilidad (último usuario)
+    used_at = Column(DateTime(timezone=True), nullable=True)  # Mantener para compatibilidad (último uso)
     expires_at = Column(DateTime(timezone=True), nullable=True)
+    max_uses = Column(Integer, nullable=True)  # None = ilimitado, número = límite de usos
+    use_count = Column(Integer, default=0, nullable=False)  # Contador de usos
     created_at = Column(DateTime(timezone=True), server_default=func.now())
-
     # Relaciones
-    issued_by_user = relationship("User", foreign_keys=[issued_by])
-    used_by_user = relationship("User", foreign_keys=[used_by_user], back_populates="qr_codes_used")
+    issued_by_user_rel = relationship("User", foreign_keys=[issued_by])
+    used_by_user_rel = relationship("User", foreign_keys=[used_by_user], back_populates="qr_codes_used")
+    usages = relationship("QRCodeUsage", back_populates="qr_code", cascade="all, delete-orphan")
 
 
 class Product(Base):
@@ -210,8 +214,24 @@ class PQR(Base):
     updated_at = Column(DateTime(timezone=True), onupdate=func.now())
 
     # Relaciones
-    user = relationship("User", back_populates="pqrs")
+    user = relationship("User", back_populates="pqrs", foreign_keys=[user_id])
     responder = relationship("User", foreign_keys=[responded_by])
+
+
+class QRCodeUsage(Base):
+    """Modelo para rastrear cada uso de un código QR"""
+    __tablename__ = "qr_code_usages"
+
+    id = Column(UUID(as_uuid=True), primary_key=True, default=uuid.uuid4)
+    qr_code_id = Column(UUID(as_uuid=True), ForeignKey("qr_codes.id"), nullable=False, index=True)
+    used_by_user = Column(UUID(as_uuid=True), ForeignKey("users.id"), nullable=False, index=True)
+    used_at = Column(DateTime(timezone=True), server_default=func.now(), nullable=False)
+    transaction_id = Column(UUID(as_uuid=True), ForeignKey("transactions.id"), nullable=True)
+    
+    # Relaciones
+    qr_code = relationship("QRCode", back_populates="usages")
+    user = relationship("User", foreign_keys=[used_by_user])
+    transaction = relationship("Transaction", foreign_keys=[transaction_id])
 
 
 class OTPCode(Base):
@@ -219,8 +239,10 @@ class OTPCode(Base):
     __tablename__ = "otp_codes"
 
     id = Column(UUID(as_uuid=True), primary_key=True, default=uuid.uuid4)
-    phone = Column(String(20), nullable=False, index=True)
+    phone = Column(String(20), nullable=True, index=True)  # Nullable para permitir códigos por email
+    email = Column(String(255), nullable=True, index=True)  # Nullable para permitir códigos por teléfono
     code = Column(String(6), nullable=False)
+    otp_type = Column(String(20), default='phone', nullable=False)  # 'phone' o 'email'
     is_used = Column(Boolean, default=False, nullable=False)
     expires_at = Column(DateTime(timezone=True), nullable=False)
     created_at = Column(DateTime(timezone=True), server_default=func.now())

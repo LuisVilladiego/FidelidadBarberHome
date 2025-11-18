@@ -119,9 +119,9 @@ async def update_pqrs(
     
     # Si se está respondiendo, marcar como respondido
     if pqrs_update.response:
-        from datetime import datetime
+        from datetime import datetime, timezone
         pqrs.responded_by = admin_user.id
-        pqrs.responded_at = datetime.utcnow()
+        pqrs.responded_at = datetime.now(timezone.utc)
     
     db.commit()
     db.refresh(pqrs)

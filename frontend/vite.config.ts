@@ -12,7 +12,7 @@ export default defineConfig({
       workbox: {
         globPatterns: ['**/*.{js,css,html,ico,png,svg}']
       },
-      includeAssets: ['favicon.ico', 'apple-touch-icon.png', 'masked-icon.svg'],
+      includeAssets: [], // Iconos se agregarán cuando estén disponibles
       manifest: {
         name: 'BarberHome',
         short_name: 'BarberHome',

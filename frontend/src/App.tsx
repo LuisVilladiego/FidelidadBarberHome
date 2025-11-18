@@ -1,22 +1,22 @@
-import React from 'react'
-import { IonApp, IonRouterOutlet, IonSplitPane, setupIonicReact } from '@ionic/react'
-import { IonReactRouter } from '@ionic/react-router'
-import { Route, Redirect } from 'react-router-dom'
-import { QueryClient, QueryClientProvider } from 'react-query'
-import { ReactQueryDevtools } from 'react-query/devtools'
+import React, { Suspense } from 'react'
+import { IonApp } from '@ionic/react'
+import { BrowserRouter, Routes, Route, Navigate } from 'react-router-dom'
 
 // Páginas
-import Login from './pages/Login'
-import Register from './pages/Register'
 import Dashboard from './pages/Dashboard'
 import QRScanner from './pages/QRScanner'
+import Login from './pages/Login'
+import Register from './pages/Register'
+import ResetPassword from './pages/ResetPassword'
 import Wallet from './pages/Wallet'
 import Products from './pages/Products'
-import ProductDetail from './pages/ProductDetail'
-import Cart from './pages/Cart'
 import Orders from './pages/Orders'
+import Invoice from './pages/Invoice'
 import Profile from './pages/Profile'
 import PQRS from './pages/PQRS'
+import TermsAndConditions from './pages/TermsAndConditions'
+
+// Páginas de Administrador
 import AdminDashboard from './pages/admin/AdminDashboard'
 import AdminProducts from './pages/admin/AdminProducts'
 import AdminUsers from './pages/admin/AdminUsers'
@@ -25,73 +25,42 @@ import AdminOrders from './pages/admin/AdminOrders'
 import AdminPQRS from './pages/admin/AdminPQRS'
 
 // Componentes
-import Menu from './components/Menu'
 import LoadingSpinner from './components/LoadingSpinner'
 import ErrorBoundary from './components/ErrorBoundary'
 
-// Hooks
-import { useAuth } from './hooks/useAuth'
-
-// Configuración
-setupIonicReact({
-  mode: 'ios',
-  rippleEffect: true,
-  animated: true
-})
-
 const App: React.FC = () => {
-  const { isAuthenticated, isLoading, user } = useAuth()
-
-  if (isLoading) {
-    return <LoadingSpinner />
-  }
-
   return (
     <ErrorBoundary>
       <IonApp>
-        <IonReactRouter>
-          <IonSplitPane contentId="main">
-            <Menu />
-            <IonRouterOutlet id="main">
-              {/* Rutas públicas */}
-              <Route exact path="/login" component={Login} />
-              <Route exact path="/register" component={Register} />
+        <BrowserRouter>
+          <Suspense fallback={<LoadingSpinner />}>
+            <Routes>
+              <Route path="/" element={<Dashboard />} />
+              <Route path="/login" element={<Login />} />
+              <Route path="/register" element={<Register />} />
+              <Route path="/reset-password" element={<ResetPassword />} />
+              <Route path="/terms-and-conditions" element={<TermsAndConditions />} />
+              <Route path="/dashboard" element={<Dashboard />} />
+              <Route path="/qr-scanner" element={<QRScanner />} />
+              <Route path="/wallet" element={<Wallet />} />
+              <Route path="/products" element={<Products />} />
+              <Route path="/orders" element={<Orders />} />
+              <Route path="/invoice/:orderId" element={<Invoice />} />
+              <Route path="/profile" element={<Profile />} />
+              <Route path="/pqrs" element={<PQRS />} />
               
-              {/* Rutas protegidas */}
-              <Route exact path="/dashboard" component={Dashboard} />
-              <Route exact path="/qr-scanner" component={QRScanner} />
-              <Route exact path="/wallet" component={Wallet} />
-              <Route exact path="/products" component={Products} />
-              <Route exact path="/products/:id" component={ProductDetail} />
-              <Route exact path="/cart" component={Cart} />
-              <Route exact path="/orders" component={Orders} />
-              <Route exact path="/profile" component={Profile} />
-              <Route exact path="/pqrs" component={PQRS} />
+              {/* Rutas de Administrador */}
+              <Route path="/admin" element={<AdminDashboard />} />
+              <Route path="/admin/products" element={<AdminProducts />} />
+              <Route path="/admin/users" element={<AdminUsers />} />
+              <Route path="/admin/qr-codes" element={<AdminQR />} />
+              <Route path="/admin/orders" element={<AdminOrders />} />
+              <Route path="/admin/pqrs" element={<AdminPQRS />} />
               
-              {/* Rutas de administrador */}
-              {user?.role === 'admin' && (
-                <>
-                  <Route exact path="/admin" component={AdminDashboard} />
-                  <Route exact path="/admin/products" component={AdminProducts} />
-                  <Route exact path="/admin/users" component={AdminUsers} />
-                  <Route exact path="/admin/qr-codes" component={AdminQR} />
-                  <Route exact path="/admin/orders" component={AdminOrders} />
-                  <Route exact path="/admin/pqrs" component={AdminPQRS} />
-                </>
-              )}
-              
-              {/* Redirección por defecto */}
-              <Route exact path="/">
-                <Redirect to={isAuthenticated ? "/dashboard" : "/login"} />
-              </Route>
-              
-              {/* Redirección para rutas no encontradas */}
-              <Route>
-                <Redirect to={isAuthenticated ? "/dashboard" : "/login"} />
-              </Route>
-            </IonRouterOutlet>
-          </IonSplitPane>
-        </IonReactRouter>
+              <Route path="*" element={<Navigate to="/" replace />} />
+            </Routes>
+          </Suspense>
+        </BrowserRouter>
       </IonApp>
     </ErrorBoundary>
   )

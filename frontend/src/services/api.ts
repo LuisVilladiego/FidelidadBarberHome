@@ -1,5 +1,6 @@
 import axios, { AxiosInstance, AxiosRequestConfig, AxiosResponse } from 'axios'
 import toast from 'react-hot-toast'
+import * as storage from '../utils/storage'
 
 // Tipos
 export interface User {
@@ -10,7 +11,9 @@ export interface User {
   last_name: string
   role: 'client' | 'admin' | 'barber'
   is_active: boolean
-  is_verified: boolean
+  is_verified: boolean  // Verificación por teléfono
+  email_verified: boolean  // Verificación por email
+  profile_picture?: string | null
   created_at: string
   last_login?: string
 }
@@ -45,6 +48,8 @@ export interface QRCode {
   used_by_user?: string
   used_at?: string
   expires_at?: string
+  max_uses?: number | null
+  use_count: number
   created_at: string
 }
 
@@ -128,7 +133,18 @@ export interface OTPVerify {
   code: string
 }
 
+export interface EmailOTPRequest {
+  email: string
+}
+
+export interface EmailOTPVerify {
+  email: string
+  code: string
+}
+
 // Configuración de Axios
+// En desarrollo, usar el proxy de Vite (ruta relativa)
+// En producción, usar la URL completa del backend
 const API_BASE_URL = import.meta.env.VITE_API_URL || 'http://localhost:8000'
 
 class ApiService {
@@ -137,7 +153,7 @@ class ApiService {
   constructor() {
     this.api = axios.create({
       baseURL: `${API_BASE_URL}/api/v1`,
-      timeout: 30000,
+      timeout: 10000, // Reducir timeout a 10 segundos para evitar esperas largas
       headers: {
         'Content-Type': 'application/json',
       },
@@ -149,10 +165,19 @@ class ApiService {
   private setupInterceptors() {
     // Request interceptor para añadir token
     this.api.interceptors.request.use(
-      (config) => {
-        const token = localStorage.getItem('access_token')
+      (config: any) => {
+        // Si la petición tiene skipAuthRefresh, no añadir token
+        if (config.skipAuthRefresh) {
+          delete config.skipAuthRefresh
+          return config
+        }
+        
+        const token = storage.getAccessToken()
         if (token) {
           config.headers.Authorization = `Bearer ${token}`
+          console.log('Token añadido a la petición:', config.url)
+        } else {
+          console.warn('No hay token disponible para la petición:', config.url)
         }
         return config
       },
@@ -169,30 +194,101 @@ class ApiService {
       async (error) => {
         const originalRequest = error.config
 
-        if (error.response?.status === 401 && !originalRequest._retry) {
+        // No intentar refrescar token si:
+        // 1. Ya se intentó refrescar esta petición
+        // 2. Es la petición de refresh misma
+        // 3. Es la petición de login o registro
+        // 4. La petición tiene skipAuthRefresh
+        const isRefreshRequest = originalRequest.url?.includes('/auth/refresh')
+        const isAuthRequest = originalRequest.url?.includes('/auth/login') || 
+                             originalRequest.url?.includes('/auth/register')
+        const skipRefresh = (originalRequest as any).skipAuthRefresh
+        
+        // Verificar si es un error de autenticación (401 o 403 con "Not authenticated")
+        const isAuthError = error.response?.status === 401 || 
+                           (error.response?.status === 403 && 
+                            (error.response?.data?.detail === 'Not authenticated' || 
+                             error.response?.data?.detail?.includes('Not authenticated')))
+        
+        if (isAuthError && 
+            !originalRequest._retry && 
+            !isRefreshRequest && 
+            !isAuthRequest &&
+            !skipRefresh) {
           originalRequest._retry = true
 
           try {
-            const refreshToken = localStorage.getItem('refresh_token')
+            const refreshToken = storage.getRefreshToken()
             if (refreshToken) {
-              const response = await this.refreshToken(refreshToken)
-              const { access_token } = response.data
+              // Intentar refrescar el token directamente usando axios sin interceptor
+              // para evitar bucles infinitos - crear una instancia nueva sin interceptores
+              const refreshResponse = await axios.create({
+                baseURL: API_BASE_URL,
+                timeout: 10000
+              }).post('/api/v1/auth/refresh', { refresh_token: refreshToken })
               
-              localStorage.setItem('access_token', access_token)
+              const { access_token } = refreshResponse.data
+              
+              storage.setAccessToken(access_token)
               originalRequest.headers.Authorization = `Bearer ${access_token}`
               
               return this.api(originalRequest)
+            } else {
+              // No hay refresh token, limpiar y rechazar
+              this.logout()
+              return Promise.reject(error)
             }
-          } catch (refreshError) {
-            // Refresh token inválido, redirigir al login
+          } catch (refreshError: any) {
+            // Refresh token inválido, limpiar y rechazar sin reintentar
+            console.warn('Refresh token inválido, limpiando sesión')
             this.logout()
-            window.location.href = '/login'
+            return Promise.reject(refreshError)
           }
         }
+        
+        // Si es un 401 o 403 de autenticación en la petición de refresh, limpiar tokens
+        if ((error.response?.status === 401 || 
+             (error.response?.status === 403 && 
+              (error.response?.data?.detail === 'Not authenticated' || 
+               error.response?.data?.detail?.includes('Not authenticated')))) && 
+            isRefreshRequest) {
+          this.logout()
+          return Promise.reject(error)
+        }
 
-        // Mostrar error al usuario
-        const message = error.response?.data?.message || error.message || 'Error desconocido'
-        toast.error(message)
+        // Manejar errores de conexión de forma más clara (solo para errores no relacionados con autenticación)
+        // No mostrar toasts para peticiones de autenticación o refresh
+        const isAuthRelated = originalRequest.url?.includes('/auth/') || 
+                             originalRequest.url?.includes('/refresh')
+        
+        if (!error.response && !isAuthRelated) {
+          // Error de red - servidor no está disponible
+          if (error.code === 'ECONNREFUSED' || 
+              error.message.includes('Network Error') ||
+              error.message.includes('ERR_NETWORK') ||
+              error.code === 'ERR_NETWORK') {
+            console.error('Error de conexión:', {
+              url: originalRequest.url,
+              baseURL: originalRequest.baseURL,
+              code: error.code,
+              message: error.message
+            })
+            toast.error('No se pudo conectar con el servicio. Por favor, intenta nuevamente en unos momentos.', {
+              duration: 5000
+            })
+          } else if (error.code === 'ECONNABORTED' || error.message.includes('timeout')) {
+            toast.error('La solicitud está tardando demasiado. Por favor, intenta nuevamente.', {
+              duration: 5000
+            })
+          } else {
+            toast.error('Error de conexión. Por favor, verifica tu conexión a internet e intenta nuevamente.', {
+              duration: 5000
+            })
+          }
+        } else if (error.response?.status >= 500 && !isAuthRelated) {
+          // Error del servidor (solo mostrar si no es auth)
+          toast.error('Ocurrió un error en el servicio. Por favor, intenta más tarde.')
+        }
 
         return Promise.reject(error)
       }
@@ -220,9 +316,45 @@ class ApiService {
     return response.data
   }
 
-  async refreshToken(refreshToken: string): Promise<AuthTokens> {
-    const response = await this.api.post('/auth/refresh', refreshToken)
+  async requestEmailOTP(emailOTPRequest: EmailOTPRequest): Promise<{ message: string; email: string }> {
+    const response = await this.api.post('/auth/request-email-otp', emailOTPRequest)
     return response.data
+  }
+
+  async verifyEmailOTP(emailOTPVerify: EmailOTPVerify): Promise<{ message: string }> {
+    const response = await this.api.post('/auth/verify-email-otp', emailOTPVerify)
+    return response.data
+  }
+
+  async requestPasswordReset(email?: string, phone?: string): Promise<{ message: string }> {
+    const payload = email ? { email } : { phone }
+    const response = await this.api.post('/auth/request-password-reset', payload)
+    return response.data
+  }
+
+  async verifyResetCode(email: string | undefined, code: string, phone?: string): Promise<{ message: string; verified: boolean }> {
+    const payload = email ? { email, code } : { phone, code }
+    const response = await this.api.post('/auth/verify-reset-code', payload)
+    return response.data
+  }
+
+  async resetPassword(email: string | undefined, code: string, newPassword: string, phone?: string): Promise<{ message: string }> {
+    const payload = email 
+      ? { email, code, new_password: newPassword }
+      : { phone, code, new_password: newPassword }
+    const response = await this.api.post('/auth/reset-password', payload)
+    return response.data
+  }
+
+  async refreshToken(refreshToken: string): Promise<AuthTokens> {
+    try {
+      const response = await this.api.post('/auth/refresh', { refresh_token: refreshToken })
+      return response.data
+    } catch (error: any) {
+      // Si el refresh falla, limpiar tokens
+      this.logout()
+      throw error
+    }
   }
 
   async getCurrentUser(): Promise<User> {
@@ -231,33 +363,88 @@ class ApiService {
   }
 
   async updateProfile(userData: Partial<User>): Promise<User> {
-    const response = await this.api.put('/users/me', userData)
+    const response = await this.api.put('/auth/me', userData)
+    return response.data
+  }
+
+  async uploadProfilePicture(file: File): Promise<User> {
+    const formData = new FormData()
+    formData.append('file', file)
+    const response = await this.api.post('/users/me/profile-picture', formData, {
+      headers: {
+        'Content-Type': 'multipart/form-data',
+      },
+    })
+    return response.data
+  }
+
+  async deleteProfilePicture(): Promise<User> {
+    const response = await this.api.delete('/users/me/profile-picture')
+    return response.data
+  }
+
+  async changePassword(currentPassword: string, newPassword: string): Promise<void> {
+    const response = await this.api.post('/auth/change-password', {
+      current_password: currentPassword,
+      new_password: newPassword
+    })
+    return response.data
+  }
+
+  async checkPasswordStrength(password: string): Promise<any> {
+    const response = await this.api.post('/auth/check-password-strength', {
+      password
+    })
     return response.data
   }
 
   // Métodos de billetera y puntos
   async getWallet(): Promise<Wallet> {
-    const response = await this.api.get('/points/wallet')
+    const response = await this.api.get('/qr/wallet')
     return response.data
   }
 
   async getTransactions(skip = 0, limit = 100): Promise<Transaction[]> {
-    const response = await this.api.get(`/points/transactions?skip=${skip}&limit=${limit}`)
+    const response = await this.api.get(`/qr/transactions?skip=${skip}&limit=${limit}`)
     return response.data
   }
 
   async getTransactionStats(): Promise<any> {
-    const response = await this.api.get('/points/stats')
+    const response = await this.api.get('/qr/stats')
     return response.data
   }
 
   async scanQRCode(code: string): Promise<Transaction> {
-    const response = await this.api.post('/points/scan-qr', { code })
-    return response.data
+    console.log('Enviando código QR al backend:', code)
+    
+    // Verificar que el token esté disponible antes de hacer la petición
+    const token = storage.getAccessToken()
+    if (!token) {
+      console.error('No hay token de acceso disponible')
+      const error: any = new Error('No estás autenticado. Por favor inicia sesión.')
+      error.response = { status: 403, data: { detail: 'Not authenticated' } }
+      throw error
+    }
+    
+    console.log('Token disponible, enviando petición con autenticación')
+    
+    try {
+      const response = await this.api.post('/qr/scan-qr', { code })
+      console.log('Respuesta del backend recibida:', response.data)
+      console.log('Status de la respuesta:', response.status)
+      return response.data
+    } catch (error: any) {
+      console.error('Error en scanQRCode:', error)
+      console.error('Error response:', error.response?.data)
+      console.error('Error status:', error.response?.status)
+      
+      // El interceptor manejará el refresh del token si es necesario
+      throw error
+    }
   }
 
   async redeemPoints(amount: number, description: string, metadata?: any): Promise<Transaction> {
-    const response = await this.api.post('/points/redeem', {
+    const response = await this.api.post('/qr/redeem', {
       type: 'redemption',
       amount,
       description,
@@ -282,8 +469,16 @@ class ApiService {
 
   // Métodos de pedidos
   async createOrder(orderData: any): Promise<Order> {
-    const response = await this.api.post('/orders', orderData)
-    return response.data
+    console.log('Enviando pedido al backend:', orderData)
+    try {
+      const response = await this.api.post('/orders', orderData)
+      console.log('Respuesta del backend recibida:', response.data)
+      return response.data
+    } catch (error: any) {
+      console.error('Error en createOrder:', error)
+      console.error('Error response:', error.response?.data)
+      throw error
+    }
   }
 
   async getOrders(skip = 0, limit = 100): Promise<Order[]> {
@@ -324,12 +519,27 @@ class ApiService {
   }
 
   async createQRCode(qrData: any): Promise<QRCode> {
-    const response = await this.api.post('/points/qr-codes', qrData)
+    const response = await this.api.post('/qr/qr-codes', qrData)
     return response.data
   }
 
   async getQRCodes(skip = 0, limit = 100): Promise<QRCode[]> {
-    const response = await this.api.get(`/points/qr-codes?skip=${skip}&limit=${limit}`)
+    const response = await this.api.get(`/qr/qr-codes?skip=${skip}&limit=${limit}`)
+    return response.data
+  }
+
+  async getQRCodeStats(qrId: string): Promise<any> {
+    const response = await this.api.get(`/qr/qr-codes/${qrId}/stats`)
+    return response.data
+  }
+
+  async getQRCodeImage(qrId: string): Promise<{ code: string; image: string; value: number; status: string }> {
+    const response = await this.api.get(`/qr/qr-codes/${qrId}/image`)
+    return response.data
+  }
+
+  async deleteQRCode(qrId: string): Promise<{ message: string }> {
+    const response = await this.api.delete(`/qr/qr-codes/${qrId}`)
     return response.data
   }
 
@@ -357,7 +567,7 @@ class ApiService {
   }
 
   async updateOrderStatus(id: string, status: string): Promise<{ message: string }> {
-    const response = await this.api.put(`/orders/${id}/status`, { new_status: status })
+    const response = await this.api.put(`/orders/${id}/status?new_status=${status}`)
     return response.data
   }
 
@@ -379,20 +589,47 @@ class ApiService {
     return response.data
   }
 
+  // Métodos de administrador - usuarios
+  async getAllUsers(skip = 0, limit = 100): Promise<User[]> {
+    const response = await this.api.get(`/users?skip=${skip}&limit=${limit}`)
+    return response.data
+  }
+
+  async getUser(id: string): Promise<User> {
+    const response = await this.api.get(`/users/${id}`)
+    return response.data
+  }
+
+  async activateUser(id: string): Promise<{ message: string }> {
+    const response = await this.api.put(`/users/${id}/activate`)
+    return response.data
+  }
+
+  async deactivateUser(id: string): Promise<{ message: string }> {
+    const response = await this.api.put(`/users/${id}/deactivate`)
+    return response.data
+  }
+
+  async deleteUser(id: string): Promise<{ message: string }> {
+    const response = await this.api.delete(`/users/${id}`)
+    return response.data
+  }
+
   // Utilidades
   logout() {
-    localStorage.removeItem('access_token')
-    localStorage.removeItem('refresh_token')
-    localStorage.removeItem('user')
+    storage.clearAuthData()
+    // Limpiar cualquier flag de retry para evitar bucles
+    if (this.api.defaults) {
+      this.api.defaults.headers.common['Authorization'] = ''
+    }
   }
 
   isAuthenticated(): boolean {
-    return !!localStorage.getItem('access_token')
+    return storage.hasAuthTokens()
   }
 
   getStoredUser(): User | null {
-    const userStr = localStorage.getItem('user')
-    return userStr ? JSON.parse(userStr) : null
+    return storage.getUser()
   }
 }
 
